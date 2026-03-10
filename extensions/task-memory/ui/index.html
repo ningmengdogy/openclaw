@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务记忆</title>
+<style>
+:root {
+  --bg: #0d1117; --surface: #161b22; --border: #30363d; --text: #e6edf3;
+  --muted: #8b949e; --accent: #58a6ff; --danger: #f85149; --success: #3fb950;
+  --warn: #d29922; --radius: 8px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+a { color: var(--accent); text-decoration: none; }
+
+/* Layout */
+.app { max-width: 1200px; margin: 0 auto; padding: 16px; }
+header { display: flex; align-items: center; gap: 16px; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+header h1 { font-size: 20px; font-weight: 600; }
+.stats { display: flex; gap: 12px; margin-left: auto; }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 12px; font-size: 13px; }
+.stat b { color: var(--accent); }
+
+/* Tabs */
+.tabs { display: flex; gap: 2px; margin-bottom: 16px; background: var(--surface); border-radius: var(--radius); padding: 3px; }
+.tab { padding: 8px 20px; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 500; color: var(--muted); transition: all 0.15s; border: none; background: none; }
+.tab:hover { color: var(--text); }
+.tab.active { background: var(--accent); color: #fff; }
+
+/* Cards */
+.card-list { display: flex; flex-direction: column; gap: 8px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; transition: border-color 0.15s; }
+.card:hover { border-color: var(--accent); }
+.card-header { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+.card-title { font-weight: 600; font-size: 15px; flex: 1; }
+.card-meta { font-size: 12px; color: var(--muted); }
+.card-body { font-size: 14px; color: var(--text); }
+.card-body p { margin-bottom: 6px; }
+.card-actions { display: flex; gap: 8px; margin-top: 12px; }
+
+/* Badges */
+.badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
+.badge-type { background: #1f6feb33; color: var(--accent); }
+.badge-status { background: #23863633; color: var(--success); }
+.badge-pin { background: #d2992233; color: var(--warn); }
+.badge-global { background: #a371f733; color: #a371f7; }
+.badge-archived { background: #f8514933; color: var(--danger); }
+.badge-missing { background: #30363d; color: var(--muted); }
+
+/* Significance bar */
+.sig-bar { display: inline-flex; align-items: center; gap: 6px; }
+.sig-track { width: 60px; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
+.sig-fill { height: 100%; border-radius: 3px; transition: width 0.3s; }
+
+/* Buttons */
+.btn { padding: 6px 14px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid var(--border); background: var(--surface); color: var(--text); transition: all 0.15s; }
+.btn:hover { border-color: var(--accent); }
+.btn-danger { color: var(--danger); }
+.btn-danger:hover { border-color: var(--danger); background: #f8514915; }
+.btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btn-primary:hover { opacity: 0.9; }
+
+/* Modal */
+.modal-overlay { position: fixed; inset: 0; background: #00000080; display: flex; align-items: center; justify-content: center; z-index: 100; }
+.modal { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 24px; width: 90%; max-width: 640px; max-height: 90vh; overflow-y: auto; }
+.modal h2 { font-size: 18px; margin-bottom: 16px; }
+.modal label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; margin-top: 12px; }
+.modal input, .modal textarea, .modal select { width: 100%; padding: 8px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 14px; font-family: inherit; }
+.modal textarea { min-height: 80px; resize: vertical; }
+.modal-footer { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+
+/* Filter bar */
+.filter-bar { display: flex; gap: 8px; margin-bottom: 16px; align-items: center; }
+.filter-bar select, .filter-bar input { padding: 6px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 13px; }
+.filter-bar input { flex: 1; max-width: 300px; }
+
+/* Empty state */
+.empty { text-align: center; padding: 48px; color: var(--muted); }
+
+/* Config file editor */
+.file-editor textarea { width: 100%; min-height: 70vh; padding: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 13px; font-family: 'SF Mono', 'Fira Code', monospace; line-height: 1.6; resize: vertical; tab-size: 2; }
+.file-tabs { display: flex; gap: 2px; margin-bottom: 12px; flex-wrap: wrap; }
+.file-tab { padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--muted); border: 1px solid transparent; background: none; transition: all 0.15s; }
+.file-tab:hover { color: var(--text); }
+.file-tab.active { background: var(--surface); border-color: var(--border); color: var(--accent); }
+.file-tab.missing { opacity: 0.4; font-style: italic; }
+
+/* Responsive */
+@media (max-width: 768px) {
+  .stats { display: none; }
+  .tabs { overflow-x: auto; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>任务记忆</h1>
+    <select id="workspace-select" style="padding:6px 12px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:13px;"></select>
+    <div class="stats" id="stats"></div>
+  </header>
+  <div class="tabs" id="tabs">
+    <button class="tab active" data-tab="projects">项目</button>
+    <button class="tab" data-tab="progress">进展</button>
+    <button class="tab" data-tab="facts">事实</button>
+    <button class="tab" data-tab="wisdom">经验</button>
+    <button class="tab" data-tab="config">配置文件</button>
+  </div>
+  <div id="filters"></div>
+  <div class="card-list" id="content"></div>
+</div>
+<div id="modal-root"></div>
+
+<script>
+const API = '';
+let currentTab = 'projects';
+let currentWorkspace = '';
+let allData = {};
+let wsFiles = [];
+let activeFile = '';
+
+// ── Workspace selector ──
+
+async function loadWorkspaces() {
+  const ws = await fetch(`${API}/api/workspaces`).then(r => r.json());
+  const sel = document.getElementById('workspace-select');
+  ws.forEach((w, i) => {
+    const opt = document.createElement('option');
+    opt.value = w;
+    opt.textContent = w === 'workspace' ? '主工作空间' : w.replace('workspace-', '');
+    sel.appendChild(opt);
+  });
+  if (ws.length > 0) {
+    currentWorkspace = ws[0];
+    sel.value = ws[0];
+  }
+  sel.addEventListener('change', () => { currentWorkspace = sel.value; fetchAll(); });
+}
+
+// ── Data fetching ──
+
+function wsParam() { return currentWorkspace ? `workspace=${encodeURIComponent(currentWorkspace)}` : ''; }
+function wsUrl(path) { const sep = path.includes('?') ? '&' : '?'; return currentWorkspace ? `${path}${sep}${wsParam()}` : path; }
+
+async function fetchAll() {
+  const [stats, projects, progress, facts, wisdom] = await Promise.all([
+    fetch(`${API}${wsUrl('/api/stats')}`).then(r => r.json()),
+    fetch(`${API}${wsUrl('/api/projects')}`).then(r => r.json()),
+    fetch(`${API}${wsUrl('/api/progress')}`).then(r => r.json()),
+    fetch(`${API}${wsUrl('/api/facts')}`).then(r => r.json()),
+    fetch(`${API}${wsUrl('/api/wisdom')}`).then(r => r.json()),
+  ]);
+  allData = { stats, projects, progress, facts, wisdom };
+  renderStats();
+  renderTab();
+}
+
+async function apiCall(method, path, body) {
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body) opts.body = JSON.stringify(body);
+  const res = await fetch(`${API}${path}`, opts);
+  return res.json();
+}
+
+// ── Stats ──
+
+function renderStats() {
+  const s = allData.stats;
+  document.getElementById('stats').innerHTML = `
+    <span class="stat"><b>${s.projects}</b> 项目</span>
+    <span class="stat"><b>${s.progress}</b> 进展</span>
+    <span class="stat"><b>${s.facts}</b> 事实 <small>(${s.pinnedFacts} 固定)</small></span>
+    <span class="stat"><b>${s.wisdom}</b> 经验 <small>(${s.globalWisdom} 全局)</small></span>
+  `;
+}
+
+// ── Tab switching ──
+
+document.getElementById('tabs').addEventListener('click', e => {
+  if (!e.target.classList.contains('tab')) return;
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  e.target.classList.add('active');
+  currentTab = e.target.dataset.tab;
+  renderTab();
+});
+
+function renderTab() {
+  const el = document.getElementById('content');
+  const filters = document.getElementById('filters');
+  filters.innerHTML = '';
+
+  switch (currentTab) {
+    case 'projects': return renderProjects(el);
+    case 'progress': return renderProgress(el, filters);
+    case 'facts': return renderFacts(el, filters);
+    case 'wisdom': return renderWisdom(el, filters);
+    case 'config': return renderConfig(el, filters);
+  }
+}
+
+// ── Significance bar ──
+
+function sigBar(val) {
+  const pct = Math.round(val * 100);
+  const color = val >= 0.7 ? 'var(--success)' : val >= 0.4 ? 'var(--warn)' : 'var(--muted)';
+  return `<span class="sig-bar"><span class="sig-track"><span class="sig-fill" style="width:${pct}%;background:${color}"></span></span>${pct}%</span>`;
+}
+
+// ── Projects ──
+
+function renderProjects(el) {
+  const projects = allData.projects;
+  if (!projects.length) { el.innerHTML = '<div class="empty">暂无项目</div>'; return; }
+  el.innerHTML = projects.map(p => {
+    const aliases = JSON.parse(p.aliases || '[]');
+    const objectives = JSON.parse(p.objectives || '[]');
+    return `<div class="card">
+      <div class="card-header">
+        <span class="card-title">${esc(p.name)}</span>
+        <span class="badge badge-status">${p.status}</span>
+      </div>
+      <div class="card-body">
+        ${p.description ? `<p>${esc(p.description)}</p>` : ''}
+        ${aliases.length ? `<p class="card-meta">别名: ${aliases.map(a => esc(a)).join(', ')}</p>` : ''}
+        ${objectives.length ? `<p class="card-meta">目标: ${objectives.map(o => esc(o)).join('; ')}</p>` : ''}
+        <p class="card-meta">会话数: ${p.total_sessions} | 首次: ${p.first_mentioned_at} | 最近活跃: ${p.last_active_at}</p>
+      </div>
+      <div class="card-actions">
+        <button class="btn" onclick="editProject('${p.id}')">编辑</button>
+        <button class="btn btn-danger" onclick="deleteItem('projects','${p.id}','${esc(p.name)}')">删除</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+window.editProject = (id) => {
+  const p = allData.projects.find(x => x.id === id);
+  showModal('编辑项目', [
+    { key: 'name', label: '名称', value: p.name },
+    { key: 'aliases', label: '别名 (JSON 数组)', value: p.aliases, type: 'textarea' },
+    { key: 'description', label: '描述', value: p.description || '', type: 'textarea' },
+    { key: 'status', label: '状态', value: p.status, type: 'select', options: ['active','paused','completed','archived'] },
+    { key: 'objectives', label: '目标 (JSON 数组)', value: p.objectives, type: 'textarea' },
+    { key: 'workspace', label: '工作空间', value: p.workspace || '' },
+  ], data => apiCall('PUT', `/api/projects/${id}`, data).then(fetchAll));
+};
+
+// ── Progress ──
+
+function renderProgress(el, filters) {
+  const projects = allData.projects;
+  filters.innerHTML = `<div class="filter-bar">
+    <select id="progress-filter">
+      <option value="">所有项目</option>
+      ${projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}
+    </select>
+  </div>`;
+  document.getElementById('progress-filter').addEventListener('change', () => renderProgressList(el));
+  renderProgressList(el);
+}
+
+function renderProgressList(el) {
+  const filter = document.getElementById('progress-filter')?.value || '';
+  let items = allData.progress;
+  if (filter) items = items.filter(p => p.project_id === filter);
+
+  if (!items.length) { el.innerHTML = '<div class="empty">暂无进展记录</div>'; return; }
+  el.innerHTML = items.map(p => `<div class="card">
+    <div class="card-header">
+      <span class="card-title">${esc(p.project_name)}</span>
+      ${sigBar(p.significance)}
+      <span class="card-meta">${p.created_at}</span>
+    </div>
+    <div class="card-body">
+      <p><b>完成工作:</b> ${esc(p.work_done)}</p>
+      ${p.discovery ? `<p><b>发现:</b> ${esc(p.discovery)}</p>` : ''}
+      ${p.blockers ? `<p><b>阻塞:</b> ${esc(p.blockers)}</p>` : ''}
+      ${p.next_actions ? `<p><b>下一步:</b> ${esc(p.next_actions)}</p>` : ''}
+    </div>
+    <div class="card-actions">
+      <button class="btn" onclick="editProgress(${p.id})">编辑</button>
+      <button class="btn btn-danger" onclick="deleteItem('progress','${p.id}','进展 #${p.id}')">删除</button>
+    </div>
+  </div>`).join('');
+}
+
+window.editProgress = (id) => {
+  const p = allData.progress.find(x => x.id === id);
+  showModal('编辑进展', [
+    { key: 'work_done', label: '完成工作', value: p.work_done, type: 'textarea' },
+    { key: 'discovery', label: '发现', value: p.discovery || '', type: 'textarea' },
+    { key: 'blockers', label: '阻塞', value: p.blockers || '', type: 'textarea' },
+    { key: 'next_actions', label: '下一步行动', value: p.next_actions || '', type: 'textarea' },
+    { key: 'significance', label: '重要性 (0-1)', value: p.significance, type: 'number' },
+  ], data => apiCall('PUT', `/api/progress/${id}`, data).then(fetchAll));
+};
+
+// ── Facts ──
+
+function renderFacts(el, filters) {
+  filters.innerHTML = `<div class="filter-bar">
+    <select id="fact-type-filter">
+      <option value="">所有类型</option>
+      <option value="person">人物</option>
+      <option value="decision">决策</option>
+      <option value="assertion">断言</option>
+      <option value="number">数值</option>
+      <option value="date">日期</option>
+      <option value="location">位置</option>
+      <option value="other">其他</option>
+    </select>
+    <input id="fact-search" placeholder="搜索事实..." />
+  </div>`;
+  document.getElementById('fact-type-filter').addEventListener('change', () => renderFactList(el));
+  document.getElementById('fact-search').addEventListener('input', () => renderFactList(el));
+  renderFactList(el);
+}
+
+function renderFactList(el) {
+  const typeFilter = document.getElementById('fact-type-filter')?.value || '';
+  const search = (document.getElementById('fact-search')?.value || '').toLowerCase();
+  let items = allData.facts;
+  if (typeFilter) items = items.filter(f => f.fact_type === typeFilter);
+  if (search) items = items.filter(f =>
+    f.subject.toLowerCase().includes(search) || f.value.toLowerCase().includes(search) || (f.predicate||'').toLowerCase().includes(search)
+  );
+
+  if (!items.length) { el.innerHTML = '<div class="empty">暂无事实记录</div>'; return; }
+  el.innerHTML = items.map(f => `<div class="card">
+    <div class="card-header">
+      <span class="card-title">${esc(f.subject)}</span>
+      <span class="badge badge-type">${f.fact_type}</span>
+      ${f.pinned ? '<span class="badge badge-pin">已固定</span>' : ''}
+      ${sigBar(f.confidence)}
+    </div>
+    <div class="card-body">
+      <p><b>${esc(f.predicate)}</b> = ${esc(f.value)}</p>
+      ${f.context ? `<p class="card-meta">${esc(f.context)}</p>` : ''}
+    </div>
+    <div class="card-actions">
+      <button class="btn" onclick="editFact(${f.id})">编辑</button>
+      <button class="btn btn-danger" onclick="deleteItem('facts','${f.id}','${esc(f.subject)}')">删除</button>
+    </div>
+  </div>`).join('');
+}
+
+window.editFact = (id) => {
+  const f = allData.facts.find(x => x.id === id);
+  showModal('编辑事实', [
+    { key: 'fact_type', label: '类型', value: f.fact_type, type: 'select', options: ['person','decision','assertion','number','date','location','other'] },
+    { key: 'subject', label: '主题', value: f.subject },
+    { key: 'predicate', label: '谓词', value: f.predicate },
+    { key: 'value', label: '值', value: f.value, type: 'textarea' },
+    { key: 'context', label: '上下文', value: f.context || '', type: 'textarea' },
+    { key: 'confidence', label: '置信度 (0-1)', value: f.confidence, type: 'number' },
+    { key: 'pinned', label: '固定', value: f.pinned, type: 'checkbox' },
+  ], data => apiCall('PUT', `/api/facts/${id}`, data).then(fetchAll));
+};
+
+// ── Wisdom ──
+
+function renderWisdom(el, filters) {
+  filters.innerHTML = `<div class="filter-bar">
+    <select id="wisdom-type-filter">
+      <option value="">所有类型</option>
+      <option value="lesson">教训</option>
+      <option value="pattern">模式</option>
+      <option value="constraint">约束</option>
+      <option value="insight">洞察</option>
+      <option value="resource">资源</option>
+    </select>
+    <select id="wisdom-scope-filter">
+      <option value="">所有范围</option>
+      <option value="global">全局</option>
+      <option value="project">项目专属</option>
+    </select>
+  </div>`;
+  document.getElementById('wisdom-type-filter').addEventListener('change', () => renderWisdomList(el));
+  document.getElementById('wisdom-scope-filter').addEventListener('change', () => renderWisdomList(el));
+  renderWisdomList(el);
+}
+
+function renderWisdomList(el) {
+  const typeFilter = document.getElementById('wisdom-type-filter')?.value || '';
+  const scopeFilter = document.getElementById('wisdom-scope-filter')?.value || '';
+  let items = allData.wisdom;
+  if (typeFilter) items = items.filter(w => w.wisdom_type === typeFilter);
+  if (scopeFilter === 'global') items = items.filter(w => !w.project_id);
+  if (scopeFilter === 'project') items = items.filter(w => !!w.project_id);
+
+  if (!items.length) { el.innerHTML = '<div class="empty">暂无经验记录</div>'; return; }
+  el.innerHTML = items.map(w => `<div class="card">
+    <div class="card-header">
+      <span class="card-title">${esc(w.title)}</span>
+      <span class="badge badge-type">${w.wisdom_type}</span>
+      ${!w.project_id ? '<span class="badge badge-global">全局</span>' : ''}
+      ${w.status === 'archived' ? '<span class="badge badge-archived">已归档</span>' : ''}
+      ${sigBar(w.confidence)}
+    </div>
+    <div class="card-body">
+      <p>${esc(w.description)}</p>
+      <p class="card-meta">${w.project_name ? `项目: ${esc(w.project_name)}` : '全局'} | 出现次数: ${w.occurrence_count} | 注入次数: ${w.injection_count}</p>
+    </div>
+    <div class="card-actions">
+      <button class="btn" onclick="editWisdom(${w.id})">编辑</button>
+      <button class="btn btn-danger" onclick="deleteItem('wisdom','${w.id}','${esc(w.title)}')">删除</button>
+    </div>
+  </div>`).join('');
+}
+
+window.editWisdom = (id) => {
+  const w = allData.wisdom.find(x => x.id === id);
+  const projectOpts = [{ value: '', label: '(全局)' }, ...allData.projects.map(p => ({ value: p.id, label: p.name }))];
+  showModal('编辑经验', [
+    { key: 'wisdom_type', label: '类型', value: w.wisdom_type, type: 'select', options: ['lesson','pattern','constraint','insight','resource'] },
+    { key: 'title', label: '标题', value: w.title },
+    { key: 'description', label: '描述', value: w.description, type: 'textarea' },
+    { key: 'confidence', label: '置信度 (0-1)', value: w.confidence, type: 'number' },
+    { key: 'status', label: '状态', value: w.status, type: 'select', options: ['active','archived'] },
+    { key: 'project_id', label: '所属项目', value: w.project_id || '', type: 'select', options: projectOpts },
+  ], data => apiCall('PUT', `/api/wisdom/${id}`, data).then(fetchAll));
+};
+
+// ── Config Files ──
+
+async function renderConfig(el, filters) {
+  if (!currentWorkspace) { el.innerHTML = '<div class="empty">请选择工作空间</div>'; return; }
+
+  wsFiles = await fetch(`${API}/api/workspace-files?workspace=${encodeURIComponent(currentWorkspace)}`).then(r => r.json());
+  if (!activeFile || !wsFiles.find(f => f.name === activeFile)) {
+    activeFile = wsFiles.find(f => f.exists)?.name || wsFiles[0]?.name || '';
+  }
+
+  filters.innerHTML = `<div class="file-tabs" id="file-tabs">
+    ${wsFiles.map(f => `<button class="file-tab ${f.name === activeFile ? 'active' : ''} ${!f.exists ? 'missing' : ''}" data-file="${f.name}">${f.name.replace('.md','')}${!f.exists ? ' (空)' : ''}</button>`).join('')}
+  </div>`;
+
+  document.getElementById('file-tabs').addEventListener('click', e => {
+    const btn = e.target.closest('.file-tab');
+    if (!btn) return;
+    activeFile = btn.dataset.file;
+    renderConfigEditor(el);
+    document.querySelectorAll('.file-tab').forEach(t => t.classList.remove('active'));
+    btn.classList.add('active');
+  });
+
+  renderConfigEditor(el);
+}
+
+function renderConfigEditor(el) {
+  const file = wsFiles.find(f => f.name === activeFile);
+  if (!file) { el.innerHTML = '<div class="empty">无文件</div>'; return; }
+
+  el.innerHTML = `<div class="file-editor">
+    <textarea id="file-content" spellcheck="false">${esc(file.content)}</textarea>
+    <div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end;">
+      <span id="save-status" style="color:var(--muted);font-size:13px;line-height:32px;"></span>
+      <button class="btn btn-primary" id="save-file-btn">保存</button>
+    </div>
+  </div>`;
+
+  document.getElementById('save-file-btn').addEventListener('click', async () => {
+    const content = document.getElementById('file-content').value;
+    await apiCall('PUT', '/api/workspace-files', { name: activeFile, workspace: currentWorkspace, content });
+    // Update local cache
+    file.content = content;
+    file.exists = true;
+    document.getElementById('save-status').textContent = '已保存';
+    setTimeout(() => { const s = document.getElementById('save-status'); if (s) s.textContent = ''; }, 2000);
+    // Update file tab style (remove missing)
+    const tab = document.querySelector(`.file-tab[data-file="${activeFile}"]`);
+    if (tab) { tab.classList.remove('missing'); tab.textContent = activeFile.replace('.md',''); }
+  });
+}
+
+// ── Delete ──
+
+window.deleteItem = async (resource, id, name) => {
+  if (!confirm(`确定删除 "${name}"？此操作不可撤销。`)) return;
+  await apiCall('DELETE', `/api/${resource}/${id}`);
+  fetchAll();
+};
+
+// ── Modal ──
+
+function showModal(title, fields, onSave) {
+  const root = document.getElementById('modal-root');
+  const fieldHtml = fields.map(f => {
+    if (f.type === 'textarea') {
+      return `<label>${f.label}</label><textarea data-key="${f.key}">${esc(f.value || '')}</textarea>`;
+    }
+    if (f.type === 'select') {
+      const opts = Array.isArray(f.options[0]) || typeof f.options[0] === 'object'
+        ? f.options.map(o => `<option value="${o.value}" ${o.value == f.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')
+        : f.options.map(o => `<option ${o === f.value ? 'selected' : ''}>${o}</option>`).join('');
+      return `<label>${f.label}</label><select data-key="${f.key}">${opts}</select>`;
+    }
+    if (f.type === 'checkbox') {
+      return `<label style="display:flex;align-items:center;gap:8px;margin-top:12px">
+        <input type="checkbox" data-key="${f.key}" ${f.value ? 'checked' : ''} style="width:auto">
+        ${f.label}
+      </label>`;
+    }
+    if (f.type === 'number') {
+      return `<label>${f.label}</label><input type="number" step="0.05" min="0" max="1" data-key="${f.key}" value="${f.value}">`;
+    }
+    return `<label>${f.label}</label><input data-key="${f.key}" value="${esc(f.value || '')}">`;
+  }).join('');
+
+  root.innerHTML = `<div class="modal-overlay" onclick="if(event.target===this)closeModal()">
+    <div class="modal">
+      <h2>${title}</h2>
+      ${fieldHtml}
+      <div class="modal-footer">
+        <button class="btn" onclick="closeModal()">取消</button>
+        <button class="btn btn-primary" id="modal-save">保存</button>
+      </div>
+    </div>
+  </div>`;
+
+  document.getElementById('modal-save').addEventListener('click', () => {
+    const data = {};
+    root.querySelectorAll('[data-key]').forEach(el => {
+      const key = el.dataset.key;
+      if (el.type === 'checkbox') data[key] = el.checked ? 1 : 0;
+      else if (el.type === 'number') data[key] = parseFloat(el.value);
+      else data[key] = el.value;
+    });
+    onSave(data);
+    closeModal();
+  });
+}
+
+window.closeModal = () => { document.getElementById('modal-root').innerHTML = ''; };
+
+function esc(s) { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; }
+
+// ── Init ──
+loadWorkspaces().then(fetchAll);
+</script>
+</body>
+</html>

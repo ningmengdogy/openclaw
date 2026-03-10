@@ -1,0 +1,54 @@
+{
+  "id": "task-memory",
+  "name": "Task Memory",
+  "description": "Project tracking, progress, wisdom, facts, and Context Rebirth",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "dbPath": {
+        "type": "string"
+      },
+      "ollamaBaseUrl": {
+        "type": "string"
+      },
+      "smallModel": {
+        "type": "string"
+      },
+      "largeModel": {
+        "type": "string"
+      },
+      "contextWindow": {
+        "type": "number"
+      }
+    }
+  },
+  "uiHints": {
+    "dbPath": {
+      "label": "Database Path",
+      "placeholder": "~/.openclaw/task-memory/db.sqlite",
+      "advanced": true
+    },
+    "ollamaBaseUrl": {
+      "label": "Ollama Base URL",
+      "placeholder": "http://127.0.0.1:11434",
+      "advanced": true
+    },
+    "smallModel": {
+      "label": "Small Model (signal detection)",
+      "placeholder": "qwen3.5:9b",
+      "advanced": true
+    },
+    "largeModel": {
+      "label": "Large Model (distillation)",
+      "placeholder": "qwen2.5:14b",
+      "advanced": true
+    },
+    "contextWindow": {
+      "label": "Context Window (tokens)",
+      "placeholder": "256000",
+      "help": "Model context window size for distillation threshold calculation",
+      "advanced": true
+    }
+  }
+}
