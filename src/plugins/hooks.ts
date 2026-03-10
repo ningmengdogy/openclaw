@@ -18,6 +18,8 @@ import type {
   PluginHookBeforePromptBuildEvent,
   PluginHookBeforePromptBuildResult,
   PluginHookBeforeCompactionEvent,
+  PluginHookTransformContextEvent,
+  PluginHookTransformContextResult,
   PluginHookLlmInputEvent,
   PluginHookLlmOutputEvent,
   PluginHookBeforeResetEvent,
@@ -337,6 +339,25 @@ export function createHookRunner(registry: PluginRegistry, options: HookRunnerOp
    */
   async function runLlmOutput(event: PluginHookLlmOutputEvent, ctx: PluginHookAgentContext) {
     return runVoidHook("llm_output", event, ctx);
+  }
+
+  /**
+   * Run transform_context hook.
+   * Allows plugins to modify the messages array before each LLM call.
+   * Runs sequentially; results are merged (last writer wins for messages).
+   */
+  async function runTransformContext(
+    event: PluginHookTransformContextEvent,
+    ctx: PluginHookAgentContext,
+  ): Promise<PluginHookTransformContextResult | undefined> {
+    return runModifyingHook<"transform_context", PluginHookTransformContextResult>(
+      "transform_context",
+      event,
+      ctx,
+      (acc, next) => ({
+        messages: next?.messages ?? acc?.messages,
+      }),
+    );
   }
 
   /**
@@ -721,6 +742,7 @@ export function createHookRunner(registry: PluginRegistry, options: HookRunnerOp
     runLlmInput,
     runLlmOutput,
     runAgentEnd,
+    runTransformContext,
     runBeforeCompaction,
     runAfterCompaction,
     runBeforeReset,

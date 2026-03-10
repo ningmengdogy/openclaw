@@ -292,6 +292,16 @@ export type OpenClawPluginApi = {
     handler: PluginHookHandlerMap[K],
     opts?: { priority?: number },
   ) => void;
+  /**
+   * Request compaction for a session with optional custom instructions.
+   * Triggers Path A (manual) compaction which supports customInstructions —
+   * useful for injecting distillation results into the compaction summary.
+   * Returns { ok: false } if no active run exists for the given sessionId.
+   */
+  requestCompaction: (params: {
+    sessionId: string;
+    customInstructions?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
 };
 
 export type PluginOrigin = "bundled" | "global" | "workspace" | "config";
@@ -331,7 +341,8 @@ export type PluginHookName =
   | "subagent_spawned"
   | "subagent_ended"
   | "gateway_start"
-  | "gateway_stop";
+  | "gateway_stop"
+  | "transform_context";
 
 // Agent context shared across agent hooks
 export type PluginHookAgentContext = {
@@ -416,6 +427,19 @@ export type PluginHookAgentEndEvent = {
   success: boolean;
   error?: string;
   durationMs?: number;
+};
+
+// Context transform hook — allows plugins to modify messages before each LLM call
+export type PluginHookTransformContextEvent = {
+  /** The current messages array (shallow-cloned; safe to mutate). */
+  messages: unknown[];
+  /** Context window size in tokens. */
+  contextWindowTokens: number;
+};
+
+export type PluginHookTransformContextResult = {
+  /** Replacement messages array. If undefined, the original messages are used. */
+  messages?: unknown[];
 };
 
 // Compaction hooks
@@ -700,6 +724,10 @@ export type PluginHookHandlerMap = {
     ctx: PluginHookAgentContext,
   ) => Promise<void> | void;
   agent_end: (event: PluginHookAgentEndEvent, ctx: PluginHookAgentContext) => Promise<void> | void;
+  transform_context: (
+    event: PluginHookTransformContextEvent,
+    ctx: PluginHookAgentContext,
+  ) => Promise<PluginHookTransformContextResult | void> | PluginHookTransformContextResult | void;
   before_compaction: (
     event: PluginHookBeforeCompactionEvent,
     ctx: PluginHookAgentContext,
