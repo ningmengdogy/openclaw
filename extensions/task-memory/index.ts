@@ -387,7 +387,7 @@ const taskMemoryPlugin = {
             });
           }
 
-          // Write task signals as progress
+          // Write task signals as progress and update completion status
           for (const t of signals.taskSignals) {
             const project = projects.find(
               (p) =>
@@ -395,13 +395,33 @@ const taskMemoryPlugin = {
                 p.aliases.some((a: string) => a.toLowerCase() === t.projectName.toLowerCase()),
             );
             if (project) {
-              writeProgress(db, {
-                projectId: project.id,
-                sessionId,
-                workDone: t.description,
-                nextActions: t.signalType === "completion" ? "Done" : t.description,
-                significance: t.signalType === "completion" ? 0.9 : 0.5,
-              });
+              if (t.signalType === "completion") {
+                // Mark matching next_steps as done
+                db.prepare(
+                  `UPDATE next_steps SET status = 'done', completed_at = datetime('now')
+                   WHERE project_id = ? AND status = 'pending'`,
+                ).run(project.id);
+                // Update project status to completed
+                db.prepare(
+                  `UPDATE projects SET status = 'completed', updated_at = datetime('now')
+                   WHERE id = ?`,
+                ).run(project.id);
+                writeProgress(db, {
+                  projectId: project.id,
+                  sessionId,
+                  workDone: t.description,
+                  nextActions: "",
+                  significance: 0.9,
+                });
+              } else {
+                writeProgress(db, {
+                  projectId: project.id,
+                  sessionId,
+                  workDone: t.description,
+                  nextActions: t.description,
+                  significance: 0.5,
+                });
+              }
             }
           }
 
