@@ -13,7 +13,7 @@
 
 import { DatabaseSync } from "node:sqlite";
 import { parentPort, isMainThread } from "node:worker_threads";
-import { ollamaGenerateJSON, type OllamaConfig } from "./ollama";
+import { ollamaGenerateJSON, type OllamaConfig } from "./ollama.ts";
 
 // ── Types ───────────────────────────────────────────────────
 

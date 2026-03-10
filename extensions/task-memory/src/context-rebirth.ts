@@ -82,7 +82,9 @@ export function triggerDistillationInWorker(params: {
   return new Promise((resolve, reject) => {
     const workerPath = join(dirname(fileURLToPath(import.meta.url)), "distillation-worker.ts");
 
-    const worker = new Worker(workerPath);
+    const worker = new Worker(workerPath, {
+      execArgv: ["--experimental-strip-types", "--no-warnings"],
+    });
 
     worker.on("message", (msg: DistillResponse) => {
       worker.terminate();
