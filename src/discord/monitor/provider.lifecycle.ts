@@ -88,8 +88,22 @@ export async function runDiscordGatewayLifecycle(params: {
     },
   });
 
+  // Periodic liveness pulse: Carbon's GatewayPlugin does not emit debug events
+  // for heartbeat ACKs, so on quiet servers lastEventAt goes stale and the
+  // health-monitor falsely triggers "stale-socket" restarts after 30 minutes.
+  // Poll gateway.isConnected every 5 minutes and refresh lastEventAt.
+  const LIVENESS_POLL_MS = 5 * 60_000;
+  let livenessPollId: ReturnType<typeof setInterval> | undefined;
+  const stopLivenessPoll = () => {
+    if (livenessPollId) {
+      clearInterval(livenessPollId);
+      livenessPollId = undefined;
+    }
+  };
+
   const onAbort = () => {
     lifecycleStopping = true;
+    stopLivenessPoll();
     reconnectStallWatchdog.disarm();
     const at = Date.now();
     pushStatus({ connected: false, lastEventAt: at });
@@ -105,6 +119,17 @@ export async function runDiscordGatewayLifecycle(params: {
     onAbort();
   } else {
     params.abortSignal?.addEventListener("abort", onAbort, { once: true });
+  }
+
+  if (gateway && !lifecycleStopping) {
+    livenessPollId = setInterval(() => {
+      if (gateway.isConnected && !lifecycleStopping) {
+        pushStatus({ lastEventAt: Date.now() });
+      }
+    }, LIVENESS_POLL_MS);
+    if (typeof livenessPollId === "object" && "unref" in livenessPollId) {
+      livenessPollId.unref();
+    }
   }
 
   let helloTimeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -328,6 +353,7 @@ export async function runDiscordGatewayLifecycle(params: {
     }
   } finally {
     lifecycleStopping = true;
+    stopLivenessPoll();
     params.releaseEarlyGatewayErrorGuard?.();
     unregisterGateway(params.accountId);
     stopGatewayLogging();
