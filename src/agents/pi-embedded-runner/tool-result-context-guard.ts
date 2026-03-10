@@ -1,4 +1,5 @@
 import type { AgentMessage } from "@mariozechner/pi-agent-core";
+import { getGlobalHookRunner } from "../../plugins/hook-runner-global.js";
 import {
   CHARS_PER_TOKEN_ESTIMATE,
   TOOL_RESULT_CHARS_PER_TOKEN_ESTIMATE,
@@ -213,6 +214,23 @@ export function installToolResultContextGuard(params: {
       contextBudgetChars,
       maxSingleToolResultChars,
     });
+
+    // Run transform_context plugin hook — allows plugins to replace old messages
+    // with distillation summaries or other optimized representations.
+    const hookRunner = getGlobalHookRunner();
+    if (hookRunner?.hasHooks("transform_context")) {
+      try {
+        const hookResult = await hookRunner.runTransformContext(
+          { messages: [...contextMessages], contextWindowTokens },
+          {},
+        );
+        if (hookResult?.messages && Array.isArray(hookResult.messages)) {
+          return hookResult.messages as AgentMessage[];
+        }
+      } catch {
+        // Plugin hook failure must not break the agent — fall through to original messages.
+      }
+    }
 
     return contextMessages;
   }) as GuardableTransformContext;

@@ -12,6 +12,10 @@ import { resolveChannelCapabilities } from "../../../config/channel-capabilities
 import type { OpenClawConfig } from "../../../config/config.js";
 import { getMachineDisplayName } from "../../../infra/machine-name.js";
 import { MAX_IMAGE_BYTES } from "../../../media/constants.js";
+import {
+  clearCompactionRequestHandler,
+  setCompactionRequestHandler,
+} from "../../../plugins/compaction-request-global.js";
 import { getGlobalHookRunner } from "../../../plugins/hook-runner-global.js";
 import type {
   PluginHookAgentContext,
@@ -88,6 +92,7 @@ import { resolveTranscriptPolicy } from "../../transcript-policy.js";
 import { DEFAULT_BOOTSTRAP_FILENAME } from "../../workspace.js";
 import { isRunnerAbortError } from "../abort.js";
 import { appendCacheTtlTimestamp, isCacheTtlEligibleProvider } from "../cache-ttl.js";
+import { compactEmbeddedPiSession } from "../compact.js";
 import { buildEmbeddedExtensionFactories } from "../extensions.js";
 import { applyExtraParamsToAgent } from "../extra-params.js";
 import {
@@ -1420,6 +1425,26 @@ export async function runEmbeddedAttempt(
       };
       setActiveEmbeddedRun(params.sessionId, queueHandle, params.sessionKey);
 
+      // Register compaction request handler so plugins can trigger Path A compaction
+      // with customInstructions (e.g. distillation results). The compaction is queued
+      // via lane system and executes after the current run releases the lanes.
+      setCompactionRequestHandler(params.sessionId, async (reqParams) => {
+        void compactEmbeddedPiSession({
+          sessionId: params.sessionId,
+          sessionKey: params.sessionKey,
+          sessionFile: params.sessionFile,
+          workspaceDir: params.workspaceDir,
+          config: params.config,
+          provider: params.provider,
+          model: params.modelId,
+          customInstructions: reqParams.customInstructions,
+          trigger: "manual",
+        }).catch((err) => {
+          log.warn(`plugin-requested compaction failed: ${String(err)}`);
+        });
+        return { ok: true };
+      });
+
       let abortWarnTimer: NodeJS.Timeout | undefined;
       const isProbeSession = params.sessionId?.startsWith("probe-") ?? false;
       const abortTimer = setTimeout(
@@ -1776,6 +1801,7 @@ export async function runEmbeddedAttempt(
           );
         }
         clearActiveEmbeddedRun(params.sessionId, queueHandle, params.sessionKey);
+        clearCompactionRequestHandler(params.sessionId);
         params.abortSignal?.removeEventListener?.("abort", onAbort);
       }
 

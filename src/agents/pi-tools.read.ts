@@ -46,6 +46,9 @@ const ADAPTIVE_READ_CONTEXT_SHARE = 0.2;
 const CHARS_PER_TOKEN_ESTIMATE = 4;
 const MAX_ADAPTIVE_READ_PAGES = 8;
 
+// Binary detection: check first N bytes for null characters.
+const BINARY_PROBE_BYTES = 8 * 1024;
+
 type OpenClawReadToolOptions = {
   modelContextWindowTokens?: number;
   imageSanitization?: ImageSanitizationLimits;
@@ -77,6 +80,32 @@ function resolveAdaptiveReadMaxBytes(options?: OpenClawReadToolOptions): number 
     contextWindowTokens * CHARS_PER_TOKEN_ESTIMATE * ADAPTIVE_READ_CONTEXT_SHARE,
   );
   return clamp(fromContext, DEFAULT_READ_PAGE_MAX_BYTES, MAX_ADAPTIVE_READ_MAX_BYTES);
+}
+
+/**
+ * Probe a file for binary content by checking for null bytes in the first 8KB.
+ * Returns true if the file appears to be binary (contains \x00).
+ */
+async function isBinaryFile(filePath: string): Promise<boolean> {
+  try {
+    const { open } = await import("node:fs/promises");
+    const fh = await open(filePath, "r");
+    try {
+      const buf = Buffer.alloc(BINARY_PROBE_BYTES);
+      const { bytesRead } = await fh.read(buf, 0, BINARY_PROBE_BYTES, 0);
+      for (let i = 0; i < bytesRead; i++) {
+        if (buf[i] === 0) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      await fh.close();
+    }
+  } catch {
+    // If we can't read the file, let the normal read path handle the error.
+    return false;
+  }
 }
 
 function formatBytes(bytes: number): string {
@@ -493,6 +522,22 @@ export function createOpenClawReadTool(
         normalized ??
         (params && typeof params === "object" ? (params as Record<string, unknown>) : undefined);
       assertRequiredParams(record, CLAUDE_PARAM_GROUPS.read, base.name);
+      const filePath = typeof record?.path === "string" ? String(record.path) : "<unknown>";
+
+      // Block binary files early — prevents SQLite, images, etc. from entering context.
+      if (filePath !== "<unknown>" && (await isBinaryFile(filePath))) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `[Binary file detected: ${filePath}] This file contains binary data and cannot be displayed as text. Use a specialized tool or command to inspect it.`,
+            },
+          ],
+          isError: true,
+          details: {},
+        } as unknown as AgentToolResult<unknown>;
+      }
+
       const result = await executeReadWithAdaptivePaging({
         base,
         toolCallId,
@@ -500,7 +545,6 @@ export function createOpenClawReadTool(
         signal,
         maxBytes: resolveAdaptiveReadMaxBytes(options),
       });
-      const filePath = typeof record?.path === "string" ? String(record.path) : "<unknown>";
       const strippedDetailsResult = stripReadTruncationContentDetails(result);
       const normalizedResult = await normalizeReadImageResult(strippedDetailsResult, filePath);
       return sanitizeToolResultImages(

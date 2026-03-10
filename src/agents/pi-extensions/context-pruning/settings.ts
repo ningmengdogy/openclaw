@@ -47,11 +47,11 @@ export type EffectiveContextPruningSettings = {
 
 export const DEFAULT_CONTEXT_PRUNING_SETTINGS: EffectiveContextPruningSettings = {
   mode: "cache-ttl",
-  ttlMs: 5 * 60 * 1000,
+  ttlMs: 2 * 60 * 1000, // 2 min (was 5 min) — clear consumed tool results faster
   keepLastAssistants: 3,
   softTrimRatio: 0.3,
-  hardClearRatio: 0.5,
-  minPrunableToolChars: 50_000,
+  hardClearRatio: 0.3, // was 0.5 — start hard-clearing earlier to prevent context bloat
+  minPrunableToolChars: 10_000, // was 50K — prune smaller tool results too
   tools: {},
   softTrim: {
     maxChars: 4_000,

@@ -69,9 +69,11 @@ export function validateHostEnv(env: Record<string, string>): void {
     }
   }
 }
+// Reduced from 200K to 50K to prevent large command outputs from bloating context.
+// Override via PI_BASH_MAX_OUTPUT_CHARS env var if needed.
 export const DEFAULT_MAX_OUTPUT = clampWithDefault(
   readEnvInt("PI_BASH_MAX_OUTPUT_CHARS"),
-  200_000,
+  50_000,
   1_000,
   200_000,
 );
