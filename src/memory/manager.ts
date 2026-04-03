@@ -20,6 +20,12 @@ import {
 import { isFileMissingError, statRegularFile } from "./fs-utils.js";
 import { bm25RankToScore, buildFtsQuery, mergeHybridResults } from "./hybrid.js";
 import { isMemoryPath, normalizeExtraMemoryPaths } from "./internal.js";
+import {
+  type LlmRecallConfig,
+  DEFAULT_LLM_RECALL_CONFIG,
+  llmRecallSelect,
+  mergeHybridAndLlmResults,
+} from "./llm-recall.js";
 import { MemoryManagerEmbeddingOps } from "./manager-embedding-ops.js";
 import { searchKeyword, searchVector } from "./manager-search.js";
 import { extractKeywords } from "./query-expansion.js";
@@ -92,6 +98,7 @@ export class MemoryIndexManager extends MemoryManagerEmbeddingOps implements Mem
     available: boolean;
     loadError?: string;
   };
+  protected readonly llmRecall: LlmRecallConfig;
   protected vectorReady: Promise<boolean> | null = null;
   protected watcher: FSWatcher | null = null;
   protected watchTimer: NodeJS.Timeout | null = null;
@@ -203,6 +210,8 @@ export class MemoryIndexManager extends MemoryManagerEmbeddingOps implements Mem
       maxEntries: params.settings.cache.maxEntries,
     };
     this.fts = { enabled: params.settings.query.hybrid.enabled, available: false };
+    this.llmRecall =
+      (params.settings as Record<string, unknown>).llmRecall ?? DEFAULT_LLM_RECALL_CONFIG;
     this.ensureSchema();
     this.vector = {
       enabled: params.settings.store.vector.enabled,
@@ -315,6 +324,11 @@ export class MemoryIndexManager extends MemoryManagerEmbeddingOps implements Mem
       return vectorResults.filter((entry) => entry.score >= minScore).slice(0, maxResults);
     }
 
+    // Use a relaxed minScore for hybrid mode: keyword-only matches have a max
+    // possible score of textWeight (e.g. 0.3), which would be below the default
+    // minScore (0.35). Always allow keyword-only hits through at textWeight level
+    // so exact lexical matches are not silently dropped.
+    const effectiveMinScore = Math.min(minScore, hybrid.textWeight);
     const merged = await this.mergeHybridResults({
       vector: vectorResults,
       keyword: keywordResults,
@@ -323,28 +337,58 @@ export class MemoryIndexManager extends MemoryManagerEmbeddingOps implements Mem
       mmr: hybrid.mmr,
       temporalDecay: hybrid.temporalDecay,
     });
-    const strict = merged.filter((entry) => entry.score >= minScore);
-    if (strict.length > 0 || keywordResults.length === 0) {
-      return strict.slice(0, maxResults);
+    const hybridFiltered = merged
+      .filter((entry) => entry.score >= effectiveMinScore)
+      .slice(0, maxResults);
+
+    // ── LLM recall enhancement (Plan C): run Ollama in parallel, merge if available ──
+    // Hybrid results are the baseline. LLM recall is fire-and-forget enhancement:
+    // if Ollama responds in time, boost/add results; if not, hybrid alone is returned.
+    if (!this.llmRecall.enabled) {
+      return hybridFiltered;
     }
 
-    // Hybrid defaults can produce keyword-only matches with max score equal to
-    // textWeight (for example 0.3). If minScore is higher (for example 0.35),
-    // these exact lexical hits get filtered out even when they are the only
-    // relevant results.
-    const relaxedMinScore = Math.min(minScore, hybrid.textWeight);
-    const keywordKeys = new Set(
-      keywordResults.map(
-        (entry) => `${entry.source}:${entry.path}:${entry.startLine}:${entry.endLine}`,
-      ),
-    );
-    return merged
-      .filter(
-        (entry) =>
-          keywordKeys.has(`${entry.source}:${entry.path}:${entry.startLine}:${entry.endLine}`) &&
-          entry.score >= relaxedMinScore,
-      )
-      .slice(0, maxResults);
+    try {
+      // Build candidate pool from all hybrid candidates (pre-filter) for LLM to pick from
+      const allCandidates = merged.map((entry) => ({
+        ...entry,
+        filename: `${entry.path}:${entry.startLine}`,
+        description: entry.snippet?.slice(0, 80) ?? null,
+      }));
+
+      const llmIndices = await llmRecallSelect({
+        query: cleaned,
+        entries: allCandidates.map((c) => ({
+          filename: c.filename,
+          description: c.description,
+          source: c.source,
+          path: c.path,
+          startLine: c.startLine,
+          endLine: c.endLine,
+          snippet: c.snippet,
+        })),
+        config: this.llmRecall,
+      });
+
+      if (llmIndices.length > 0) {
+        log.debug(
+          `llm-recall selected ${llmIndices.length} entries for query: ${cleaned.slice(0, 50)}`,
+        );
+        return mergeHybridAndLlmResults({
+          hybridResults: hybridFiltered,
+          llmSelectedIndices: llmIndices,
+          candidatePool: merged,
+          maxResults,
+        });
+      }
+    } catch (err) {
+      // LLM recall is non-critical — any failure falls through to hybrid results
+      log.debug(
+        `llm-recall error (non-blocking): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    return hybridFiltered;
   }
 
   private async searchVector(
@@ -579,10 +623,10 @@ export class MemoryIndexManager extends MemoryManagerEmbeddingOps implements Mem
       }
     }
     if (!allowedWorkspace && !allowedAdditional) {
-      throw new Error("path required");
+      throw new Error(`path outside allowed memory directories: ${rawPath}`);
     }
     if (!absPath.endsWith(".md")) {
-      throw new Error("path required");
+      throw new Error(`only .md files are readable, got: ${rawPath}`);
     }
     const statResult = await statRegularFile(absPath);
     if (statResult.missing) {

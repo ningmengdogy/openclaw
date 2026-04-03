@@ -27,11 +27,31 @@ export const DEFAULT_MMR_CONFIG: MMRConfig = {
 
 /**
  * Tokenize text for Jaccard similarity computation.
- * Extracts alphanumeric tokens and normalizes to lowercase.
+ * Extracts alphanumeric tokens (including CJK characters) and normalizes to lowercase.
+ * CJK characters are split into bigrams for better phrase-level similarity.
  */
 export function tokenize(text: string): Set<string> {
-  const tokens = text.toLowerCase().match(/[a-z0-9_]+/g) ?? [];
-  return new Set(tokens);
+  const lower = text.toLowerCase();
+  const tokens = new Set<string>();
+
+  // Extract Latin/number tokens
+  const latinTokens = lower.match(/[a-z0-9_]+/g) ?? [];
+  for (const t of latinTokens) {
+    tokens.add(t);
+  }
+
+  // Extract CJK characters and generate bigrams
+  const cjkChars = Array.from(lower).filter((c) =>
+    /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(c),
+  );
+  for (const c of cjkChars) {
+    tokens.add(c);
+  }
+  for (let i = 0; i < cjkChars.length - 1; i++) {
+    tokens.add(cjkChars[i] + cjkChars[i + 1]);
+  }
+
+  return tokens;
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   chunkMarkdown,
   hashText,
   parseEmbedding,
+  serializeEmbedding,
   remapChunkLines,
   type MemoryChunk,
   type MemoryFileEntry,
@@ -108,7 +109,7 @@ export abstract class MemoryManagerEmbeddingOps extends MemoryManagerSyncOps {
           `SELECT hash, embedding FROM ${EMBEDDING_CACHE_TABLE}\n` +
             ` WHERE provider = ? AND model = ? AND provider_key = ? AND hash IN (${placeholders})`,
         )
-        .all(...baseParams, ...batch) as Array<{ hash: string; embedding: string }>;
+        .all(...baseParams, ...batch) as Array<{ hash: string; embedding: string | Buffer }>;
       for (const row of rows) {
         out.set(row.hash, parseEmbedding(row.embedding));
       }
@@ -139,7 +140,7 @@ export abstract class MemoryManagerEmbeddingOps extends MemoryManagerSyncOps {
         this.provider.model,
         this.providerKey,
         entry.hash,
-        JSON.stringify(embedding),
+        serializeEmbedding(embedding),
         embedding.length,
         now,
       );
@@ -694,16 +695,88 @@ export abstract class MemoryManagerEmbeddingOps extends MemoryManagerSyncOps {
     entry: MemoryFileEntry | SessionFileEntry,
     options: { source: MemorySource; content?: string },
   ) {
-    // FTS-only mode: skip indexing if no provider
+    const content = options.content ?? (await fs.readFile(entry.absPath, "utf-8"));
+    const modelLabel = this.provider?.model ?? "fts-only";
+
+    // FTS-only mode: chunk and index for FTS without embeddings
     if (!this.provider) {
-      log.debug("Skipping embedding indexing in FTS-only mode", {
-        path: entry.path,
-        source: options.source,
-      });
+      if (!(this.fts.enabled && this.fts.available)) {
+        log.debug("Skipping indexing: no provider and FTS unavailable", {
+          path: entry.path,
+          source: options.source,
+        });
+        return;
+      }
+      const chunks = chunkMarkdown(content, this.settings.chunking).filter(
+        (chunk) => chunk.text.trim().length > 0,
+      );
+      if (options.source === "sessions" && "lineMap" in entry) {
+        remapChunkLines(chunks, entry.lineMap);
+      }
+      const now = Date.now();
+      try {
+        this.db
+          .prepare(`DELETE FROM ${FTS_TABLE} WHERE path = ? AND source = ? AND model = ?`)
+          .run(entry.path, options.source, modelLabel);
+      } catch {}
+      this.db
+        .prepare(`DELETE FROM chunks WHERE path = ? AND source = ?`)
+        .run(entry.path, options.source);
+      for (const chunk of chunks) {
+        const id = hashText(
+          `${options.source}:${entry.path}:${chunk.startLine}:${chunk.endLine}:${chunk.hash}:${modelLabel}`,
+        );
+        this.db
+          .prepare(
+            `INSERT INTO chunks (id, path, source, start_line, end_line, hash, model, text, embedding, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               hash=excluded.hash,
+               model=excluded.model,
+               text=excluded.text,
+               embedding=excluded.embedding,
+               updated_at=excluded.updated_at`,
+          )
+          .run(
+            id,
+            entry.path,
+            options.source,
+            chunk.startLine,
+            chunk.endLine,
+            chunk.hash,
+            modelLabel,
+            chunk.text,
+            "[]",
+            now,
+          );
+        this.db
+          .prepare(
+            `INSERT INTO ${FTS_TABLE} (text, id, path, source, model, start_line, end_line)\n` +
+              ` VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            chunk.text,
+            id,
+            entry.path,
+            options.source,
+            modelLabel,
+            chunk.startLine,
+            chunk.endLine,
+          );
+      }
+      this.db
+        .prepare(
+          `INSERT INTO files (path, source, hash, mtime, size) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(path) DO UPDATE SET
+             source=excluded.source,
+             hash=excluded.hash,
+             mtime=excluded.mtime,
+             size=excluded.size`,
+        )
+        .run(entry.path, options.source, entry.hash, entry.mtimeMs, entry.size);
       return;
     }
 
-    const content = options.content ?? (await fs.readFile(entry.absPath, "utf-8"));
     const chunks = enforceEmbeddingMaxInputTokens(
       this.provider,
       chunkMarkdown(content, this.settings.chunking).filter(
@@ -765,7 +838,7 @@ export abstract class MemoryManagerEmbeddingOps extends MemoryManagerSyncOps {
           chunk.hash,
           this.provider.model,
           chunk.text,
-          JSON.stringify(embedding),
+          serializeEmbedding(embedding),
           now,
         );
       if (vectorReady && embedding.length > 0) {

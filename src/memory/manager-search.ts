@@ -118,7 +118,7 @@ export function listChunks(params: {
     start_line: number;
     end_line: number;
     text: string;
-    embedding: string;
+    embedding: string | Buffer;
     source: SearchSource;
   }>;
 

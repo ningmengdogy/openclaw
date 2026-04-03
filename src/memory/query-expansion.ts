@@ -653,10 +653,199 @@ function isValidKeyword(token: string): boolean {
   return true;
 }
 
+// ── Chinese segmentation (forward maximum matching) ──────────
+
 /**
- * Simple tokenizer that handles English, Chinese, Korean, and Japanese text.
- * For Chinese, we do character-based splitting since we don't have a proper segmenter.
- * For English, we split on whitespace and punctuation.
+ * Common Chinese words dictionary for forward maximum matching.
+ * Covers tech/business/daily vocabulary. Sorted by descending length
+ * so longest-match-first is guaranteed.
+ */
+const ZH_DICT = new Set([
+  // Tech (4-char)
+  "数据库优化",
+  "自动控制",
+  "人工智能",
+  "深度学习",
+  "机器学习",
+  "版本控制",
+  "自动化测试",
+  "负载均衡",
+  "接口测试",
+  "微服务架构",
+  "分布式系统",
+  "垃圾焚烧",
+  "招标信息",
+  "采购信息",
+  "控制系统",
+  // Tech (3-char)
+  "数据库",
+  "服务器",
+  "客户端",
+  "浏览器",
+  "操作系统",
+  "应用程序",
+  "搜索引擎",
+  "开发者",
+  "代码库",
+  "配置文件",
+  "日志文件",
+  "缓存层",
+  "连接池",
+  "线程池",
+  "消息队列",
+  "数据源",
+  "中间件",
+  "框架层",
+  "前后端",
+  "微服务",
+  "容器化",
+  "部署包",
+  "测试用",
+  "回归测",
+  // Tech (2-char)
+  "数据",
+  "搜索",
+  "查询",
+  "索引",
+  "缓存",
+  "接口",
+  "部署",
+  "配置",
+  "代码",
+  "测试",
+  "调试",
+  "编译",
+  "运行",
+  "执行",
+  "监控",
+  "日志",
+  "权限",
+  "认证",
+  "加密",
+  "解密",
+  "压缩",
+  "解压",
+  "备份",
+  "恢复",
+  "模型",
+  "训练",
+  "推理",
+  "向量",
+  "嵌入",
+  "分词",
+  "召回",
+  "排序",
+  "脚本",
+  "插件",
+  "扩展",
+  "模块",
+  "组件",
+  "工具",
+  "框架",
+  "引擎",
+  "任务",
+  "项目",
+  "需求",
+  "方案",
+  "设计",
+  "架构",
+  "优化",
+  "重构",
+  "错误",
+  "异常",
+  "超时",
+  "阻塞",
+  "死锁",
+  "泄漏",
+  "溢出",
+  "崩溃",
+  // Business
+  "招标",
+  "投标",
+  "中标",
+  "采购",
+  "竞价",
+  "报价",
+  "合同",
+  "验收",
+  "客户",
+  "用户",
+  "产品",
+  "市场",
+  "销售",
+  "运营",
+  "管理",
+  "分析",
+  "报告",
+  "汇报",
+  "通知",
+  "公告",
+  "审批",
+  "审核",
+  "评估",
+  "决策",
+  // General
+  "时间",
+  "日期",
+  "地点",
+  "文件",
+  "目录",
+  "路径",
+  "内容",
+  "格式",
+  "问题",
+  "方法",
+  "结果",
+  "原因",
+  "状态",
+  "记录",
+  "信息",
+  "功能",
+  "系统",
+  "平台",
+  "环境",
+  "版本",
+  "更新",
+  "升级",
+  "修复",
+  "改进",
+]);
+
+// Pre-compute max word length for the forward matching window
+const ZH_MAX_WORD_LEN = Math.max(...[...ZH_DICT].map((w) => w.length));
+
+/**
+ * Segment Chinese text using forward maximum matching.
+ * Falls back to single characters for unknown words.
+ */
+function segmentChinese(text: string): string[] {
+  const result: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    let matched = false;
+    // Try longest match first
+    for (let len = Math.min(ZH_MAX_WORD_LEN, text.length - i); len >= 2; len--) {
+      const candidate = text.slice(i, i + len);
+      if (ZH_DICT.has(candidate)) {
+        result.push(candidate);
+        i += len;
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      // Single character (not in dict) — still emit as token
+      result.push(text[i]);
+      i++;
+    }
+  }
+  return result;
+}
+
+/**
+ * Tokenizer that handles English, Chinese, Korean, and Japanese text.
+ * For Chinese, uses forward maximum matching with a built-in dictionary.
+ * For English, splits on whitespace and punctuation.
  */
 function tokenize(text: string): string[] {
   const tokens: string[] = [];
@@ -682,14 +871,19 @@ function tokenize(text: string): string[] {
         }
       }
     } else if (/[\u4e00-\u9fff]/.test(segment)) {
-      // Check if segment contains CJK characters (Chinese)
-      // For Chinese, extract character n-grams (unigrams and bigrams)
-      const chars = Array.from(segment).filter((c) => /[\u4e00-\u9fff]/.test(c));
-      // Add individual characters
-      tokens.push(...chars);
-      // Add bigrams for better phrase matching
-      for (let i = 0; i < chars.length - 1; i++) {
-        tokens.push(chars[i] + chars[i + 1]);
+      // Chinese: forward maximum matching with dictionary, fallback to bigrams
+      const cjkOnly = Array.from(segment)
+        .filter((c) => /[\u4e00-\u9fff]/.test(c))
+        .join("");
+      const words = segmentChinese(cjkOnly);
+      for (const w of words) {
+        tokens.push(w);
+        // Also emit bigrams for partial matching (e.g. "数据库" → "数据", "据库")
+        if (w.length > 2) {
+          for (let i = 0; i < w.length - 1; i++) {
+            tokens.push(w[i] + w[i + 1]);
+          }
+        }
       }
     } else if (/[\uac00-\ud7af\u3131-\u3163]/.test(segment)) {
       // For Korean (Hangul syllables and jamo), keep the word as-is unless it is

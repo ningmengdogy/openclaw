@@ -285,13 +285,41 @@ export function remapChunkLines(chunks: MemoryChunk[], lineMap: number[] | undef
   }
 }
 
-export function parseEmbedding(raw: string): number[] {
+/**
+ * Parse embedding from storage. Supports both formats:
+ * - Binary: Buffer/Uint8Array containing Float32Array data (new, compact)
+ * - JSON string: "[0.123,-0.456,...]" (legacy, ~2x larger)
+ */
+export function parseEmbedding(raw: string | Buffer | Uint8Array): number[] {
+  if (!raw) {
+    return [];
+  }
+
+  // Binary format: Buffer or Uint8Array → Float32Array
+  if (raw instanceof Buffer || raw instanceof Uint8Array) {
+    try {
+      const floats = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+      return Array.from(floats);
+    } catch {
+      return [];
+    }
+  }
+
+  // Legacy JSON string format
   try {
     const parsed = JSON.parse(raw) as number[];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
+}
+
+/**
+ * Serialize embedding to compact binary format (Float32Array → Buffer).
+ * ~50% smaller than JSON.stringify for typical 768-dim embeddings.
+ */
+export function serializeEmbedding(embedding: number[]): Buffer {
+  return Buffer.from(new Float32Array(embedding).buffer);
 }
 
 export function cosineSimilarity(a: number[], b: number[]): number {

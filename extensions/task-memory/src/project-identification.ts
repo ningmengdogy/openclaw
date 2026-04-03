@@ -47,7 +47,15 @@ export function getProjectById(db: DatabaseSync, id: string): Project | null {
   return row ? rowToProject(row) : null;
 }
 
-export function getActiveProjects(db: DatabaseSync): Project[] {
+export function getActiveProjects(db: DatabaseSync, workspace?: string): Project[] {
+  if (workspace) {
+    const rows = db
+      .prepare(
+        "SELECT * FROM projects WHERE status = 'active' AND workspace = ? ORDER BY last_active_at DESC",
+      )
+      .all(workspace) as any[];
+    return rows.map(rowToProject);
+  }
   const rows = db
     .prepare("SELECT * FROM projects WHERE status = 'active' ORDER BY last_active_at DESC")
     .all() as any[];

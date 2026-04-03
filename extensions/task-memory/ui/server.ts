@@ -1,16 +1,17 @@
 import { readFileSync, existsSync, writeFileSync, readdirSync, statSync } from "node:fs";
 /**
  * Task Memory UI Server
- * Run: npx tsx extensions/task-memory/ui/server.ts
- * Open: http://localhost:3141
+ *
+ * Standalone: npx tsx extensions/task-memory/ui/server.ts
+ * Embedded:   import { startUIServer } from "./ui/server.js"
+ * Open:       http://localhost:3141
  */
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { initDatabase } from "../src/db.js";
 
-const DB_PATH = join(process.env.HOME!, ".openclaw", "task-memory", "db.sqlite");
-const PORT = Number(process.env.PORT) || 3141;
-const db = initDatabase(DB_PATH);
+const UI_PORT = Number(process.env.TASK_MEMORY_UI_PORT) || 3141;
 
 // ── Helpers ──
 
@@ -33,16 +34,24 @@ function parseBody(req: IncomingMessage): Promise<any> {
   });
 }
 
-function route(req: IncomingMessage): { path: string; segments: string[]; query: URLSearchParams } {
-  const url = new URL(req.url!, `http://localhost:${PORT}`);
+function route(
+  req: IncomingMessage,
+  port: number,
+): { path: string; segments: string[]; query: URLSearchParams } {
+  const url = new URL(req.url!, `http://localhost:${port}`);
   const segments = url.pathname.split("/").filter(Boolean);
   return { path: url.pathname, segments, query: url.searchParams };
 }
 
 // ── API Routes ──
 
-async function handleAPI(req: IncomingMessage, res: ServerResponse) {
-  const { segments, query } = route(req);
+async function handleAPI(
+  req: IncomingMessage,
+  res: ServerResponse,
+  db: DatabaseSync,
+  port: number,
+) {
+  const { segments, query } = route(req, port);
   const method = req.method!;
   const resource = segments[1]; // api/{resource}
   const id = segments[2];
@@ -83,6 +92,7 @@ async function handleAPI(req: IncomingMessage, res: ServerResponse) {
     // ── Workspace Files ──
     const CONFIG_FILES = [
       "TASK_STATE.md",
+      "TASKS.md",
       "AGENTS.md",
       "SOUL.md",
       "USER.md",
@@ -321,26 +331,72 @@ async function handleAPI(req: IncomingMessage, res: ServerResponse) {
   }
 }
 
-// ── Server ──
+// ── Embeddable Server ──
 
-const server = createServer(async (req, res) => {
-  const { path } = route(req);
+let _server: Server | null = null;
 
-  if (path.startsWith("/api/")) {
-    return handleAPI(req, res);
-  }
+export function startUIServer(
+  db: DatabaseSync,
+  opts?: { port?: number; logger?: { info: (msg: string) => void } },
+): Promise<Server> {
+  const port = opts?.port ?? UI_PORT;
+  const log = opts?.logger ?? console;
 
-  // Serve the HTML UI
-  if (path === "/" || path === "/index.html") {
-    const html = readFileSync(join(import.meta.dirname, "index.html"), "utf-8");
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    return res.end(html);
-  }
+  return new Promise((resolve, reject) => {
+    const server = createServer(async (req, res) => {
+      const { path } = route(req, port);
 
-  res.writeHead(404);
-  res.end("Not found");
-});
+      if (path.startsWith("/api/")) {
+        return handleAPI(req, res, db, port);
+      }
 
-server.listen(PORT, () => {
-  console.log(`Task Memory UI: http://localhost:${PORT}`);
-});
+      // Serve the HTML UI
+      if (path === "/" || path === "/index.html") {
+        const html = readFileSync(join(import.meta.dirname, "index.html"), "utf-8");
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        return res.end(html);
+      }
+
+      res.writeHead(404);
+      res.end("Not found");
+    });
+
+    server.on("error", (err: NodeJS.ErrnoException) => {
+      if (err.code === "EADDRINUSE") {
+        log.info(`task-memory UI: port ${port} already in use, skipping`);
+        resolve(server);
+        return;
+      }
+      reject(err);
+    });
+
+    server.listen(port, () => {
+      log.info(`task-memory UI: http://localhost:${port}`);
+      _server = server;
+      resolve(server);
+    });
+  });
+}
+
+export function stopUIServer(): Promise<void> {
+  return new Promise((resolve) => {
+    if (_server) {
+      _server.close(() => resolve());
+      _server = null;
+    } else {
+      resolve();
+    }
+  });
+}
+
+// ── Standalone mode ──
+
+const isStandalone =
+  // Node --import tsx / ts-node
+  process.argv[1]?.endsWith("server.ts") || process.argv[1]?.endsWith("server.js");
+
+if (isStandalone) {
+  const DB_PATH = join(process.env.HOME!, ".openclaw", "task-memory", "db.sqlite");
+  const db = initDatabase(DB_PATH);
+  startUIServer(db);
+}

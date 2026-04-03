@@ -126,6 +126,15 @@ export interface DistillationResult {
   taskChanges: string;
   factUpdates: string;
   currentTopic: string;
+  /** Raw new_progress array from LLM output, for writing to project_progress table */
+  newProgress: Array<{
+    project_name: string;
+    work_done: string;
+    discovery?: string;
+    blockers?: string;
+    next_actions?: string;
+    significance?: number;
+  }>;
 }
 
 export async function runDistillation(params: {
@@ -151,18 +160,80 @@ export async function runDistillation(params: {
     );
   }
 
-  const raw = await ollamaGenerateJSON<Record<string, unknown>>(ollamaConfig, prompt);
+  const raw = await ollamaGenerateJSON<Record<string, unknown>>(ollamaConfig, prompt, {
+    numPredict: 8192, // thinking models need budget for reasoning + JSON output
+  });
+
+  // Parse new_progress safely: must be an array of objects
+  const rawProgress = Array.isArray(raw.new_progress) ? raw.new_progress : [];
+  const newProgress = rawProgress
+    .filter((p: any) => p && typeof p === "object" && typeof p.project_name === "string")
+    .map((p: any) => ({
+      project_name: String(p.project_name),
+      work_done: String(p.work_done ?? ""),
+      discovery: p.discovery ? String(p.discovery) : undefined,
+      blockers: p.blockers ? String(p.blockers) : undefined,
+      next_actions: p.next_actions ? String(p.next_actions) : undefined,
+      significance: typeof p.significance === "number" ? p.significance : 0.5,
+    }));
 
   return {
     coreConclusions: String(raw.core_conclusions ?? ""),
     taskChanges: JSON.stringify(raw.task_changes ?? []),
     factUpdates: JSON.stringify(raw.fact_updates ?? []),
     currentTopic: String(raw.current_topic ?? ""),
+    newProgress,
   };
 }
 
 /**
+ * Persist new_progress items from distillation into the project_progress table.
+ * Matches project_name against existing projects; skips unmatched entries.
+ */
+function persistNewProgress(
+  db: DatabaseSync,
+  sessionId: string,
+  existingProjects: Array<{ id: string; name: string; aliases: string[]; status: string }>,
+  newProgress: DistillationResult["newProgress"],
+): void {
+  if (newProgress.length === 0) return;
+
+  const insertStmt = db.prepare(
+    `INSERT INTO project_progress (project_id, session_id, work_done, discovery, blockers, next_actions, significance)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+
+  for (const p of newProgress) {
+    if (!p.work_done) continue;
+
+    // Match project by name or alias (case-insensitive)
+    const nameLower = p.project_name.toLowerCase();
+    const matched = existingProjects.find(
+      (proj) =>
+        proj.name.toLowerCase() === nameLower ||
+        proj.aliases.some((a) => a.toLowerCase() === nameLower),
+    );
+    if (!matched) continue;
+
+    try {
+      insertStmt.run(
+        matched.id,
+        sessionId,
+        p.work_done,
+        p.discovery ?? null,
+        p.blockers ?? null,
+        p.next_actions ?? null,
+        p.significance ?? 0.5,
+      );
+    } catch {
+      // Skip individual insert failures (e.g. constraint violations)
+    }
+  }
+}
+
+/**
  * Run distillation and write result to rebirth_packages table.
+ * Also persists new_progress to project_progress table so wisdom distillation can see them.
  */
 export async function distillAndStore(params: DistillRequest): Promise<number> {
   const db = new DatabaseSync(params.dbPath);
@@ -190,6 +261,9 @@ export async function distillAndStore(params: DistillRequest): Promise<number> {
         result.currentTopic,
       );
 
+    // Write new_progress to project_progress so wisdom distillation can consume them
+    persistNewProgress(db, params.sessionId, params.existingProjects, result.newProgress);
+
     return Number(insertResult.lastInsertRowid);
   } finally {
     db.close();
@@ -213,7 +287,7 @@ if (!isMainThread && parentPort) {
       parentPort!.postMessage({
         type: "error",
         triggerPct: msg.triggerPct,
-        error: String(err),
+        error: `${String(err)}${(err as any)?.cause ? ` [cause: ${String((err as any).cause)}]` : ""}`,
       } satisfies DistillResponse);
     }
   });

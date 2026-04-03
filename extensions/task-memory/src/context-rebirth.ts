@@ -63,6 +63,37 @@ export async function triggerDistillation(params: {
       result.currentTopic,
     );
 
+  // Write new_progress to project_progress so wisdom distillation can consume them
+  if (result.newProgress.length > 0) {
+    const insertStmt = params.db.prepare(
+      `INSERT INTO project_progress (project_id, session_id, work_done, discovery, blockers, next_actions, significance)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const p of result.newProgress) {
+      if (!p.work_done) continue;
+      const nameLower = p.project_name.toLowerCase();
+      const matched = params.existingProjects.find(
+        (proj) =>
+          proj.name.toLowerCase() === nameLower ||
+          proj.aliases.some((a: string) => a.toLowerCase() === nameLower),
+      );
+      if (!matched) continue;
+      try {
+        insertStmt.run(
+          matched.id,
+          params.sessionId,
+          p.work_done,
+          p.discovery ?? null,
+          p.blockers ?? null,
+          p.next_actions ?? null,
+          p.significance ?? 0.5,
+        );
+      } catch {
+        // Skip individual insert failures
+      }
+    }
+  }
+
   return Number(insertResult.lastInsertRowid);
 }
 
@@ -79,21 +110,56 @@ export function triggerDistillationInWorker(params: {
   existingProjects: Array<{ id: string; name: string; aliases: string[]; status: string }>;
   ollamaConfig: OllamaConfig;
 }): Promise<DistillResponse> {
+  const timeoutMs = (params.ollamaConfig.timeoutMs ?? 60_000) + 30_000; // model timeout + 30s buffer
+
   return new Promise((resolve, reject) => {
     const workerPath = join(dirname(fileURLToPath(import.meta.url)), "distillation-worker.ts");
+    let settled = false;
 
     const worker = new Worker(workerPath, {
       execArgv: ["--experimental-strip-types", "--no-warnings"],
     });
 
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        worker.terminate();
+        resolve({
+          type: "error",
+          triggerPct: params.triggerPct,
+          error: `Worker timed out after ${timeoutMs}ms`,
+        });
+      }
+    }, timeoutMs);
+
     worker.on("message", (msg: DistillResponse) => {
-      worker.terminate();
-      resolve(msg);
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        worker.terminate();
+        resolve(msg);
+      }
     });
 
     worker.on("error", (err) => {
-      worker.terminate();
-      reject(err);
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        worker.terminate();
+        reject(err);
+      }
+    });
+
+    worker.on("exit", (code) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve({
+          type: "error",
+          triggerPct: params.triggerPct,
+          error: `Worker exited with code ${code} without sending a response`,
+        });
+      }
     });
 
     const request: DistillRequest = {
@@ -257,6 +323,9 @@ export class ContextMonitor {
     this.logger?.info?.(`task-memory: triggering ${targetPct}% distillation`);
 
     try {
+      this.logger?.info?.(
+        `task-memory: worker starting for ${targetPct}% (timeout=${this.ollamaConfig.timeoutMs}ms)`,
+      );
       const response = await triggerDistillationInWorker({
         dbPath: this.dbPath,
         sessionId: this.sessionId,
@@ -266,6 +335,7 @@ export class ContextMonitor {
         existingProjects: this.existingProjects,
         ollamaConfig: this.ollamaConfig,
       });
+      this.logger?.info?.(`task-memory: worker responded for ${targetPct}%: type=${response.type}`);
 
       if (response.type === "done") {
         // Update summary for next pass
@@ -280,11 +350,14 @@ export class ContextMonitor {
           `task-memory: ${targetPct}% distillation done (package #${response.packageId})`,
         );
       } else {
-        this.logger?.warn?.(`task-memory: ${targetPct}% distillation failed: ${response.error}`);
+        this.logger?.info?.(`task-memory: ${targetPct}% distillation failed: ${response.error}`);
+        this.triggered.delete(targetPct); // allow retry on next check
       }
     } catch (err) {
-      this.logger?.warn?.(`task-memory: ${targetPct}% distillation error: ${String(err)}`);
+      this.logger?.info?.(`task-memory: ${targetPct}% distillation error: ${String(err)}`);
+      this.triggered.delete(targetPct); // allow retry on next check
     } finally {
+      this.logger?.info?.(`task-memory: ${targetPct}% distillation complete, busy=false`);
       this.busy = false;
     }
 
